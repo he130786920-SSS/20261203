@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>島嶼小鎮多人數學測驗</title>
+  <!-- 載入 p5.js 與 Three.js (r128 穩定版) -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.9.0/p5.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <!-- 載入老師主機的 Socket.io 與共用的 mp.js -->
+  <script src="https://cfchen58.synology.me:3443/socket.io/socket.io.min.js"></script>
+  <script src="https://cfchen58.synology.me:3443/mp.js"></script>
+  <style>
+    * { box-sizing: border-box; user-select: none; font-family: "Microsoft JhengHei", "PingFang TC", sans-serif; }
+    html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #a8d8ea; }
+    #canvas-container { position: fixed; inset: 0; z-index: 1; }
+    #p5-overlay { position: fixed; inset: 0; z-index: 2; pointer-events: none; }
+
+    /* 開場角色設定視窗 */
+    #login-modal {
+      position: fixed; inset: 0; z-index: 20;
+      background: rgba(15, 35, 55, 0.65); backdrop-filter: blur(6px);
+      display: flex; align-items: center; justify-content: center;
+    }
+    .panel {
+      background: #fff; border-radius: 20px; padding: 24px 28px; width: 380px; max-width: 92vw;
+      box-shadow: 0 18px 40px rgba(0,0,0,0.28); color: #223;
+    }
+    .panel h2 { margin: 0 0 6px; font-size: 22px; color: #1b4965; text-align: center; }
+    .server-badge {
+      text-align: center; font-size: 12px; padding: 4px 10px; border-radius: 99px;
+      margin: 0 auto 14px; width: fit-content; background: #eef6fa; color: #2b6cb0;
+    }
+    .form-row { margin-bottom: 12px; display: flex; align-items: center; justify-content: space-between; }
+    .form-row label { font-weight: bold; font-size: 14px; color: #334; }
+    .form-row input[type="text"] {
+      width: 200px; padding: 7px 10px; border: 2px solid #cbd5e1; border-radius: 10px;
+      font-size: 14px; outline: none; user-select: text;
+    }
+    .form-row input[type="text"]:focus { border-color: #3182ce; }
+    .form-row input[type="color"] {
+      width: 56px; height: 32px; border: none; border-radius: 8px; cursor: pointer; background: transparent;
+    }
+    .toggles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 14px 0 18px; }
+    .toggle-btn {
+      padding: 8px 4px; border: 2px solid #cbd5e1; border-radius: 12px; background: #f8fafc;
+      font-size: 13px; font-weight: bold; cursor: pointer; text-align: center; transition: 0.15s;
+    }
+    .toggle-btn.active { border-color: #f59e0b; background: #fef3c7; color: #92400e; }
+    #start-btn {
+      width: 100%; padding: 12px; border: none; border-radius: 12px;
+      background: linear-gradient(135deg, #2563eb, #1d4ed8); color: #fff;
+      font-size: 16px; font-weight: bold; cursor: pointer; box-shadow: 0 6px 16px rgba(37,99,235,0.35);
+    }
+    #start-btn:hover { filter: brightness(1.06); }
+
+    /* 數學測驗彈窗 */
+    #quiz-modal {
+      position: fixed; inset: 0; z-index: 15;
+      background: rgba(15, 23, 42, 0.45);
+      display: none; align-items: center; justify-content: center;
+    }
+    .quiz-card {
+      background: #fff; border-radius: 20px; padding: 24px; width: 400px; max-width: 90vw;
+      box-shadow: 0 16px 36px rgba(0,0,0,0.25); position: relative;
+    }
+    .quiz-tag {
+      display: inline-block; background: #ffedd5; color: #c2410c;
+      font-weight: bold; font-size: 13px; padding: 4px 12px; border-radius: 99px; margin-bottom: 10px;
+    }
+    .quiz-question { font-size: 20px; font-weight: bold; color: #1e293b; margin-bottom: 16px; }
+    .quiz-options { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .opt-btn {
+      padding: 12px; border: 2px solid #e2e8f0; border-radius: 12px; background: #f8fafc;
+      font-size: 16px; font-weight: bold; color: #1e293b; cursor: pointer; transition: 0.15s;
+    }
+    .opt-btn:hover { border-color: #f97316; background: #fff7ed; }
+    .quiz-close {
+      position: absolute; top: 14px; right: 16px; border: none; background: #f1f5f9;
+      width: 30px; height: 30px; border-radius: 50%; cursor: pointer; font-weight: bold; color: #64748b;
+    }
+
+    /* 答題回饋符號（打勾/打叉/過關） */
+    #feedback-banner {
+      position: fixed; top: 22%; left: 50%; transform: translate(-50%, -50%); z-index: 18;
+      padding: 14px 28px; border-radius: 18px; font-size: 26px; font-weight: bold;
+      color: #fff; box-shadow: 0 12px 28px rgba(0,0,0,0.25); display: none; pointer-events: none;
+    }
+
+    /* 右上角排行榜 */
+    #leaderboard {
+      position: fixed; top: 14px; right: 14px; z-index: 10; width: 235px;
+      background: rgba(255, 255, 255, 0.9); backdrop-filter: blur(6px);
+      border-radius: 16px; padding: 12px 14px; box-shadow: 0 8px 24px rgba(0,0,0,0.14);
+    }
+    #leaderboard h3 {
+      margin: 0 0 8px; font-size: 14px; color: #1e3a8a;
+      display: flex; justify-content: space-between; align-items: center;
+    }
+    #rank-list { list-style: none; margin: 0; padding: 0; max-height: 190px; overflow-y: auto; font-size: 13px; }
+    #rank-list li {
+      display: flex; justify-content: space-between; padding: 4px 6px;
+      border-bottom: 1px solid #f1f5f9; color: #334155;
+    }
+    #rank-list li.me { background: #eff6ff; font-weight: bold; border-radius: 6px; color: #1d4ed8; }
+    #reset-round-btn {
+      display: none; width: 100%; margin-top: 8px; padding: 7px; border: none; border-radius: 10px;
+      background: #ef4444; color: #fff; font-weight: bold; font-size: 13px; cursor: pointer;
+    }
+
+    /* 左下角聊天室 */
+    #chat-box {
+      position: fixed; bottom: 14px; left: 14px; z-index: 10; width: 290px;
+      background: rgba(255, 255, 255, 0.88); backdrop-filter: blur(6px);
+      border-radius: 16px; padding: 10px 12px; box-shadow: 0 8px 24px rgba(0,0,0,0.14);
+    }
+    #chat-messages {
+      height: 110px; overflow-y: auto; font-size: 12.5px; color: #1e293b;
+      margin-bottom: 8px; line-height: 1.45;
+    }
+    .chat-sys { color: #64748b; font-style: italic; }
+    #chat-form { display: flex; gap: 6px; }
+    #chat-input {
+      flex: 1; padding: 6px 10px; border: 1.5px solid #cbd5e1; border-radius: 10px;
+      font-size: 13px; outline: none; user-select: text;
+    }
+    #chat-send {
+      padding: 6px 12px; border: none; border-radius: 10px;
+      background: #2563eb; color: #fff; font-weight: bold; font-size: 12px; cursor: pointer;
+    }
+
+    /* 操作提示 */
+    #controls-hint {
+      position: fixed; bottom: 14px; right: 14px; z-index: 9;
+      background: rgba(255,255,255,0.82); padding: 8px 12px; border-radius: 12px;
+      font-size: 12px; color: #334155; line-height: 1.5; pointer-events: none;
+    }
+  </style>
+</head>
+<body>
+  <div id="canvas-container"></div>
+  <div id="p5-overlay"></div>
+
+  <!-- 開場設定面板 -->
+  <div id="login-modal">
+    <div class="panel">
+      <h2>🏝️ 島嶼小鎮數學大冒險</h2>
+      <div class="server-badge" id="conn-status">連線主機：cfchen58.synology.me:3443</div>
+      <div class="form-row">
+        <label>玩家暱稱</label>
+        <input type="text" id="player-name" maxlength="12" placeholder="輸入暱稱 (最多12字)" value="快樂小旅人" />
+      </div>
+      <div class="form-row">
+        <label>上衣顏色</label>
+        <input type="color" id="shirt-color" value="#ff6b6b" />
+      </div>
+      <div class="form-row">
+        <label>頭髮顏色</label>
+        <input type="color" id="hair-color" value="#3d2c2e" />
+      </div>
+      <div class="toggles">
+        <button type="button" class="toggle-btn active" id="btn-hat">🎩 戴帽子</button>
+        <button type="button" class="toggle-btn active" id="btn-bag">🎒 背背包</button>
+        <button type="button" class="toggle-btn active" id="btn-pet">🐶 帶寵物</button>
+      </div>
+      <button type="button" id="start-btn">進入島嶼小鎮</button>
+    </div>
+  </div>
+
+  <!-- 數學題目視窗 -->
+  <div id="quiz-modal">
+    <div class="quiz-card">
+      <button type="button" class="quiz-close" id="quiz-close">✕</button>
+      <div class="quiz-tag" id="quiz-title">第 1 站數學挑戰</div>
+      <div class="quiz-question" id="quiz-question">題目載入中...</div>
+      <div class="quiz-options" id="quiz-options"></div>
+    </div>
+  </div>
+
+  <!-- 答對/答錯大提示 -->
+  <div id="feedback-banner"></div>
+
+  <!-- 右上角排行榜 -->
+  <div id="leaderboard">
+    <h3><span>🏆 即時排行榜</span><span id="online-count">線上 1 人</span></h3>
+    <ul id="rank-list"></ul>
+    <button type="button" id="reset-round-btn">🔄 開新一局</button>
+  </div>
+
+  <!-- 左下角聊天室 -->
+  <div id="chat-box">
+    <div id="chat-messages"></div>
+    <form id="chat-form">
+      <input type="text" id="chat-input" maxlength="80" placeholder="按 Enter 聊天..." />
+      <button type="submit" id="chat-send">送出</button>
+    </form>
+  </div>
+
+  <!-- 右下角操作說明 -->
+  <div id="controls-hint">
+    🖱️ <b>點擊地面/標籤</b> 或 <b>方向鍵/WASD</b> 移動<br />
+    🔄 <b>按住左鍵拖曳</b> 旋轉視角 / 調整俯視角 (15°~50°)<br />
+    🔍 <b>滾輪</b> 縮放遠近 ｜ 💬 <b>Enter</b> 聊天
+  </div>
+
+  <script>
+    // 老師全班共用伺服器網址（維持指定網址，不要更動）
+    const SERVER_URL = 'https://cfchen58.synology.me:3443';
+    const ROOM = ''; // 留空自動依 GitHub 帳號分房，也可填共同房名
+  </script>
+  <script src="scene.js"></script>
+  <script src="sketch.js"></script>
+</body>
+</html>
